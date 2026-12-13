@@ -264,7 +264,7 @@
       acts.appendChild(btn(confirming === r.id ? '정말 삭제' : '삭제', confirming === r.id ? 'danger' : '', function(){
         if (confirming !== r.id){ confirming = r.id; render(); return; }
         confirming = null;
-        store.del(r.id).then(function(){ if (editing === r.id) resetForm(); }, function(){ say('삭제하지 못했습니다.'); });
+        store.del(r.id).then(function(){ remember(times(r)); if (editing === r.id) resetForm(); }, function(){ say('삭제하지 못했습니다.'); });
       }));
       item.appendChild(acts);
       box.appendChild(item);
@@ -326,29 +326,45 @@
     return out.sort(function(a,b){ return a.at < b.at ? -1 : a.at > b.at ? 1 : 0; });
   }
   function near(a, b){ return a && Math.abs(new Date(a) - new Date(b)) <= 3*60000; }
-  function importText(text){
+  /* 한 번 가져왔거나 지우고 고친 시간은 파일에서 다시 넣지 않습니다 */
+  var XKEY = 'evChargeLog.seen';
+  function readSeen(){ try { return JSON.parse(localStorage.getItem(XKEY)) || []; } catch(e){ return []; } }
+  function remember(list){
+    var seen = readSeen();
+    list.forEach(function(e){
+      if (e.at && !seen.some(function(x){ return x.at === e.at && x.start === e.start; })) seen.push({ at: e.at, start: e.start });
+    });
+    try { localStorage.setItem(XKEY, JSON.stringify(seen.slice(-2000))); } catch(e){}
+  }
+  function times(r){ return [{ at: r.start, start: true }, { at: r.end, start: false }]; }
+
+  /* 붙여넣기는 직접 고른 문구이므로 예전에 지운 것도 다시 넣습니다 */
+  function importText(text, fromFile){
     if (!store) return;
     var events = parseEvents(text);
     if (!events.length){ $('importMsg').textContent = '충전 알림을 찾지 못했습니다. 날짜와 시간이 들어간 알림 문구인지 확인해 주세요.'; return; }
     var work = records.map(function(r){ return Object.assign({}, r); });
     var changed = [], added = 0, closed = 0, lost = 0, seq = 0;
+    var seen = fromFile ? readSeen() : [], done = [];
     events.forEach(function(ev){
+      if (seen.some(function(x){ return x.start === ev.start && near(x.at, ev.at); })) return;
       if (ev.start){
-        if (work.some(function(r){ return near(r.start, ev.at); })) return;
+        if (work.some(function(r){ return near(r.start, ev.at); })){ done.push(ev); return; }
         var rec = { id: 'r'+Date.now().toString(36)+(seq++)+Math.random().toString(36).slice(2,5), start: ev.at, end: '', kwh: null, mode: settings.last, rate: settings[settings.last] || null };
-        work.push(rec); changed.push(rec); added++;
+        work.push(rec); changed.push(rec); added++; done.push(ev);
       } else {
-        if (work.some(function(r){ return near(r.end, ev.at); })) return;
+        if (work.some(function(r){ return near(r.end, ev.at); })){ done.push(ev); return; }
         var open = work.filter(function(r){ return !r.end && r.start < ev.at && new Date(ev.at) - new Date(r.start) <= 72*3600*1000; })
                        .sort(function(a,b){ return a.start < b.start ? 1 : -1; })[0];
         if (!open){ lost++; return; }
         open.end = ev.at;
         if (open.mode === 'slow' || open.mode === 'fast') open.kwh = estimate(open.start, open.end, open.rate);
         if (changed.indexOf(open) < 0) changed.push(open);
-        closed++;
+        closed++; done.push(ev);
       }
     });
     Promise.all(changed.map(function(r){ return store.put(r); })).then(function(){
+      remember(done);
       if (changed.length){
         view = new Date(changed[changed.length-1].start); view.setDate(1); render();
       }
@@ -360,7 +376,7 @@
   $('file').addEventListener('change', function(){
     var f = this.files[0], input = this;
     if (!f) return;
-    f.text().then(importText, function(){ $('importMsg').textContent = '파일을 읽지 못했습니다.'; })
+    f.text().then(function(t){ importText(t, true); }, function(){ $('importMsg').textContent = '파일을 읽지 못했습니다.'; })
             .then(function(){ input.value = ''; });
   });
   $('pasteBtn').addEventListener('click', function(){ importText($('paste').value); });
@@ -416,6 +432,7 @@
     if (old && old.eta) rec.eta = old.eta;
     $('save').disabled = true;
     store.put(rec).then(function(){
+      if (old) remember(times(old));
       settings.last = rec.mode; saveSettings();
       view = new Date(start); view.setDate(1);
       resetForm(); render();
