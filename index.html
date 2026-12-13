@@ -293,18 +293,17 @@
     return toInput(d);
   }
   function liveText(r){
-    var eta = r.eta.slice(0,10) === r.start.slice(0,10) ? hm(r.eta) : r.eta.slice(5,10)+' '+hm(r.eta);
     return ['🔌 [충전 중]',
       '차량: '+CAR,
       '충전 방식: '+(NAMES[r.mode] || '-'),
       '충전 시작: '+ymd(r.start)+' '+hm(r.start),
-      '예상 완료: '+eta].join('\n');
+      '예상 완료: '+ymd(r.eta)+' '+hm(r.eta)].join('\n');
   }
   document.querySelectorAll('[data-live]').forEach(function(b){
     b.addEventListener('click', function(){
       var r = current(); if (!r) return;
       var m = b.dataset.live;
-      settings.last = m; saveSettings(); if (!editing) setMode(m);
+      settings.last = m; saveSettings(); if (!editing || editing === r.id) setMode(m);
       store.put(Object.assign({}, r, { mode: m, rate: settings[m], kwh: null }))
            .catch(function(){ $('liveMsg').textContent = '저장하지 못했습니다.'; });
     });
@@ -366,9 +365,12 @@
     Promise.all(changed.map(function(r){ return store.put(r); })).then(function(){
       remember(done);
       if (changed.length){
-        view = new Date(changed[changed.length-1].start); view.setDate(1); render();
+        var latest = changed.reduce(function(a,b){ return b.start > a.start ? b : a; });
+        view = new Date(latest.start); view.setDate(1); render();
+        /* 이미 저장된 기록을 입력 칸에도 보여 줍니다. 여기서 저장하면 같은 기록이 고쳐집니다 */
+        fill(latest, '가져온 기록 (저장됨)', '새로 적기');
       }
-      var msg = changed.length ? '새 충전 '+added+'건, 종료 시간 '+closed+'건을 넣었습니다. 완속·급속이 다르면 고쳐 주세요.' : '새로 넣을 알림이 없습니다.';
+      var msg = changed.length ? '새 충전 '+added+'건, 종료 시간 '+closed+'건을 저장했습니다. 완속·급속이 다르면 아래 칸에서 고치고 저장을 눌러 주세요.' : '새로 넣을 알림이 없습니다.';
       if (lost) msg += ' 시작 알림이 없는 완료 알림 '+lost+'건은 건너뛰었습니다.';
       $('importMsg').textContent = msg;
     }, function(){ $('importMsg').textContent = '저장하지 못했습니다. 다시 시도해 주세요.'; });
@@ -389,14 +391,18 @@
     $('cancel').hidden = true; say('');
     setMode(settings.last);
   }
-  function startEdit(r){
+  function fill(r, title, cancelText){
     editing = r.id;
     $('start').value = r.start;
     $('end').value = r.end || '';
     $('kwh').value = r.kwh != null ? r.kwh : '';
     setMode(r.mode || (r.kwh != null ? 'manual' : settings.last), r.rate);
-    $('formTitle').textContent = '기록 수정';
+    $('formTitle').textContent = title;
+    $('cancel').textContent = cancelText;
     $('cancel').hidden = false; say('');
+  }
+  function startEdit(r){
+    fill(r, '기록 수정', '수정 취소');
     $('form').scrollIntoView({behavior:'smooth'});
   }
   document.querySelectorAll('.now').forEach(function(b){
