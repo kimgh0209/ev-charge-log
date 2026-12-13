@@ -26,6 +26,14 @@
   .modes{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
   .modes button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700}
   .hint{font-size:13px;color:var(--sub);margin:6px 0 0}
+  [hidden]{display:none!important}
+  .live{border:2px solid var(--accent)}
+  .live .modes{grid-template-columns:repeat(2,1fr)}
+  .file{display:flex;align-items:center;justify-content:center;min-height:46px;margin:0;border:1px solid var(--accent);border-radius:10px;color:var(--accent);font-size:16px;font-weight:700;cursor:pointer}
+  .file input{position:absolute;width:1px;height:1px;opacity:0}
+  summary{margin-top:10px;font-size:14px;color:var(--sub);cursor:pointer}
+  .paste{height:110px;margin:8px 0}
+  .totalline{text-align:center;font-size:13px;color:var(--sub);margin:-4px 0 12px}
   .primary{width:100%;background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700;margin-top:14px;min-height:50px}
   .kakao{background:var(--kakao);border-color:var(--kakao);color:#191600;font-weight:700}
   .wide{width:100%}
@@ -53,6 +61,30 @@
 <body>
 <main>
   <h1>⚡ 전기차 충전 기록</h1>
+
+  <section class="card live" id="live" hidden>
+    <h2>🔌 충전 중</h2>
+    <div class="hint" id="liveStart"></div>
+    <div class="modes" role="group" aria-label="충전 방식" style="margin-top:8px">
+      <button type="button" data-live="slow">완속</button>
+      <button type="button" data-live="fast">급속</button>
+    </div>
+    <label for="eta">예상 완료 시간 (차에 표시된 시간)</label>
+    <input type="time" id="eta">
+    <button type="button" class="kakao wide" id="sendLive" style="margin-top:12px">카톡에 '충전 중' 보내기</button>
+    <p class="msg" id="liveMsg" role="status"></p>
+  </section>
+
+  <section class="card">
+    <h2>BYD 알림 가져오기</h2>
+    <label class="file">알림 기록 파일 고르기<input type="file" id="file" accept=".txt,text/plain"></label>
+    <details>
+      <summary>알림 문구를 붙여넣어 가져오기</summary>
+      <textarea class="paste" id="paste" placeholder="예: 2026-12-12 16:33,BYD SEALION 7 차량 충전 시작."></textarea>
+      <button type="button" class="wide" id="pasteBtn">가져오기</button>
+    </details>
+    <p class="hint" id="importMsg" role="status"></p>
+  </section>
 
   <form class="card" id="form" novalidate>
     <h2 id="formTitle">새 충전 기록</h2>
@@ -89,6 +121,7 @@
       <div><b id="sTime">0분</b><span>충전 시간</span></div>
       <div><b id="sKwh">0</b><span>충전량 kWh</span></div>
     </div>
+    <p class="totalline" id="total"></p>
     <button type="button" class="kakao wide" id="sendMonth">이 달 기록 카톡 보내기</button>
     <div id="list"></div>
     <p class="note" id="where">저장소 연결 중…</p>
@@ -216,6 +249,8 @@
     $('sTime').textContent = dur(list.reduce(function(s,r){ return s+minutes(r); },0));
     $('sKwh').textContent = num(list.reduce(function(s,r){ return s+(r.kwh||0); },0));
     $('sendMonth').disabled = !list.length;
+    $('total').textContent = records.length ? '전체 누적 '+records.length+'회 · '+dur(records.reduce(function(s,r){ return s+minutes(r); },0))+' · '+num(records.reduce(function(s,r){ return s+(r.kwh||0); },0))+' kWh' : '';
+    renderLive();
     var box = $('list');
     box.textContent = '';
     if (!list.length) box.appendChild(el('p','empty','이 달에는 기록이 없습니다.'));
@@ -235,6 +270,100 @@
       box.appendChild(item);
     });
   }
+
+  /* 충전 중: 종료 시간이 아직 없는 가장 최근 기록 (3일 이내) */
+  var liveId = null;
+  function current(){
+    var limit = toInput(new Date(Date.now() - 72*3600*1000));
+    return records.filter(function(r){ return !r.end && r.start >= limit; })
+                  .sort(function(a,b){ return a.start < b.start ? 1 : -1; })[0] || null;
+  }
+  function renderLive(){
+    var r = current();
+    $('live').hidden = !r;
+    if (!r){ liveId = null; return; }
+    if (liveId !== r.id){ liveId = r.id; $('eta').value = r.eta ? hm(r.eta) : ''; $('liveMsg').textContent = ''; }
+    $('liveStart').textContent = '시작 '+ymd(r.start)+' '+hm(r.start);
+    document.querySelectorAll('[data-live]').forEach(function(b){ b.setAttribute('aria-pressed', String(b.dataset.live === r.mode)); });
+  }
+  /* 시각만 고르면, 시작 시간 이후 처음 오는 그 시각으로 봅니다 */
+  function etaFrom(start, time){
+    var d = new Date(start.slice(0,10)+'T'+time);
+    if (d <= new Date(start)) d.setDate(d.getDate()+1);
+    return toInput(d);
+  }
+  function liveText(r){
+    var eta = r.eta.slice(0,10) === r.start.slice(0,10) ? hm(r.eta) : r.eta.slice(5,10)+' '+hm(r.eta);
+    return ['🔌 [충전 중]',
+      '차량: '+CAR,
+      '충전 방식: '+(NAMES[r.mode] || '-'),
+      '충전 시작: '+ymd(r.start)+' '+hm(r.start),
+      '예상 완료: '+eta].join('\n');
+  }
+  document.querySelectorAll('[data-live]').forEach(function(b){
+    b.addEventListener('click', function(){
+      var r = current(); if (!r) return;
+      var m = b.dataset.live;
+      settings.last = m; saveSettings(); if (!editing) setMode(m);
+      store.put(Object.assign({}, r, { mode: m, rate: settings[m], kwh: null }))
+           .catch(function(){ $('liveMsg').textContent = '저장하지 못했습니다.'; });
+    });
+  });
+  $('sendLive').addEventListener('click', function(){
+    var r = current(); if (!r) return;
+    if (!$('eta').value){ $('liveMsg').textContent = '예상 완료 시간을 넣어 주세요.'; return; }
+    var next = Object.assign({}, r, { eta: etaFrom(r.start, $('eta').value) });
+    $('liveMsg').textContent = '';
+    send(liveText(next));
+    store.put(next).catch(function(){ $('liveMsg').textContent = '저장하지 못했습니다.'; });
+  });
+
+  /* BYD 알림 가져오기: "2026-12-12 16:33,... 충전 시작." 형식의 줄을 읽습니다 */
+  function parseEvents(text){
+    var re = /(\d{4}-\d{2}-\d{2})[ T](\d{1,2}):(\d{2})(?:(?!\d{4}-\d{2}-\d{2})[^\n]){0,60}?충전\s*(시작|완료|중지|종료)/g;
+    var out = [], m;
+    while ((m = re.exec(text))) out.push({ at: m[1]+'T'+pad(Number(m[2]))+':'+m[3], start: m[4] === '시작' });
+    return out.sort(function(a,b){ return a.at < b.at ? -1 : a.at > b.at ? 1 : 0; });
+  }
+  function near(a, b){ return a && Math.abs(new Date(a) - new Date(b)) <= 3*60000; }
+  function importText(text){
+    if (!store) return;
+    var events = parseEvents(text);
+    if (!events.length){ $('importMsg').textContent = '충전 알림을 찾지 못했습니다. 날짜와 시간이 들어간 알림 문구인지 확인해 주세요.'; return; }
+    var work = records.map(function(r){ return Object.assign({}, r); });
+    var changed = [], added = 0, closed = 0, lost = 0, seq = 0;
+    events.forEach(function(ev){
+      if (ev.start){
+        if (work.some(function(r){ return near(r.start, ev.at); })) return;
+        var rec = { id: 'r'+Date.now().toString(36)+(seq++)+Math.random().toString(36).slice(2,5), start: ev.at, end: '', kwh: null, mode: settings.last, rate: settings[settings.last] || null };
+        work.push(rec); changed.push(rec); added++;
+      } else {
+        if (work.some(function(r){ return near(r.end, ev.at); })) return;
+        var open = work.filter(function(r){ return !r.end && r.start < ev.at && new Date(ev.at) - new Date(r.start) <= 72*3600*1000; })
+                       .sort(function(a,b){ return a.start < b.start ? 1 : -1; })[0];
+        if (!open){ lost++; return; }
+        open.end = ev.at;
+        if (open.mode === 'slow' || open.mode === 'fast') open.kwh = estimate(open.start, open.end, open.rate);
+        if (changed.indexOf(open) < 0) changed.push(open);
+        closed++;
+      }
+    });
+    Promise.all(changed.map(function(r){ return store.put(r); })).then(function(){
+      if (changed.length){
+        view = new Date(changed[changed.length-1].start); view.setDate(1); render();
+      }
+      var msg = changed.length ? '새 충전 '+added+'건, 종료 시간 '+closed+'건을 넣었습니다. 완속·급속이 다르면 고쳐 주세요.' : '새로 넣을 알림이 없습니다.';
+      if (lost) msg += ' 시작 알림이 없는 완료 알림 '+lost+'건은 건너뛰었습니다.';
+      $('importMsg').textContent = msg;
+    }, function(){ $('importMsg').textContent = '저장하지 못했습니다. 다시 시도해 주세요.'; });
+  }
+  $('file').addEventListener('change', function(){
+    var f = this.files[0], input = this;
+    if (!f) return;
+    f.text().then(importText, function(){ $('importMsg').textContent = '파일을 읽지 못했습니다.'; })
+            .then(function(){ input.value = ''; });
+  });
+  $('pasteBtn').addEventListener('click', function(){ importText($('paste').value); });
 
   /* 입력 */
   function say(t){ $('msg').textContent = t; }
@@ -283,6 +412,8 @@
     if (mode !== 'manual' && !okNum(rate)) return say('시간당 충전량은 숫자로 넣어 주세요. 예: 6.3');
     if (mode === 'manual' && kwh !== null && !okNum(kwh)) return say('충전량은 숫자로 넣어 주세요. 예: 45.2');
     var rec = { id: editing || 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2,6), start: start, end: end, kwh: kwh, mode: mode, rate: rate };
+    var old = records.filter(function(x){ return x.id === rec.id; })[0];
+    if (old && old.eta) rec.eta = old.eta;
     $('save').disabled = true;
     store.put(rec).then(function(){
       settings.last = rec.mode; saveSettings();
