@@ -1,0 +1,354 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>전기차 충전 기록</title>
+<meta name="claude:search" content="전기차 충전 시작·종료 시간과 충전량(kWh)을 직접 적어 두는 휴대폰용 충전 일지입니다. 월별 합계를 보고, 기록 한 건이나 한 달 치를 카카오톡에 보낼 글로 만들어 줍니다.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="apple-mobile-web-app-title" content="충전기록">
+<style>
+  :root{--bg:#f2f4f7;--card:#fff;--ink:#16191f;--sub:#6b7280;--line:#e3e6eb;--accent:#0b7a5a;--accent-ink:#fff;--kakao:#fee500;--danger:#c0392b}
+  @media (prefers-color-scheme:dark){:root{--bg:#0f1115;--card:#191c22;--ink:#eef0f4;--sub:#9aa1ad;--line:#2b2f38;--accent:#2fbf8f;--accent-ink:#05130e;--danger:#ff7b6b}}
+  :root[data-theme="dark"]{--bg:#0f1115;--card:#191c22;--ink:#eef0f4;--sub:#9aa1ad;--line:#2b2f38;--accent:#2fbf8f;--accent-ink:#05130e;--danger:#ff7b6b}
+  :root[data-theme="light"]{--bg:#f2f4f7;--card:#fff;--ink:#16191f;--sub:#6b7280;--line:#e3e6eb;--accent:#0b7a5a;--accent-ink:#fff;--danger:#c0392b}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif}
+  main{max-width:480px;margin:0 auto;padding:16px 14px 40px}
+  h1{font-size:20px;margin:4px 0 12px}
+  h2{font-size:16px;margin:0 0 10px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin-bottom:12px}
+  label{display:block;font-size:13px;color:var(--sub);margin:10px 0 4px}
+  .row{display:flex;gap:8px}
+  input{width:100%;min-width:0;height:46px;padding:0 12px;font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px}
+  button{font:inherit;min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);padding:0 14px;cursor:pointer}
+  button:disabled{opacity:.5}
+  .now{flex:none}
+  .modes{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+  .modes button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700}
+  .hint{font-size:13px;color:var(--sub);margin:6px 0 0}
+  .primary{width:100%;background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:700;margin-top:14px;min-height:50px}
+  .kakao{background:var(--kakao);border-color:var(--kakao);color:#191600;font-weight:700}
+  .wide{width:100%}
+  .ghost{width:100%;margin-top:8px}
+  .msg{min-height:1.2em;font-size:14px;color:var(--danger);margin:8px 0 0}
+  .month{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+  .month strong{font-size:17px}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center;margin-bottom:12px}
+  .stats div{min-width:0}
+  .stats b{display:block;font-size:18px;font-variant-numeric:tabular-nums}
+  .stats span{font-size:12px;color:var(--sub)}
+  .item{border-top:1px solid var(--line);padding:12px 0}
+  .item .when{font-weight:700}
+  .item .detail{color:var(--sub);font-size:14px}
+  .item .acts{display:flex;gap:6px;margin-top:8px}
+  .item .acts button{font-size:14px;min-height:38px}
+  .item .acts .kakao{flex:1}
+  .empty,.note{color:var(--sub);font-size:13px}
+  .danger{color:var(--danger)}
+  dialog{width:min(92vw,440px);border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);padding:16px}
+  dialog::backdrop{background:rgba(0,0,0,.5)}
+  textarea{width:100%;height:220px;font:14px/1.5 inherit;font-family:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px}
+</style>
+</head>
+<body>
+<main>
+  <h1>⚡ 전기차 충전 기록</h1>
+
+  <form class="card" id="form" novalidate>
+    <h2 id="formTitle">새 충전 기록</h2>
+    <label for="start">충전 시작 (알림에 나온 시간)</label>
+    <div class="row"><input type="datetime-local" id="start"><button type="button" class="now" data-for="start">지금</button></div>
+    <label for="end">충전 종료 (아직이면 비워 두세요)</label>
+    <div class="row"><input type="datetime-local" id="end"><button type="button" class="now" data-for="end">지금</button></div>
+    <label id="modeLabel">충전 방식</label>
+    <div class="modes" role="group" aria-labelledby="modeLabel">
+      <button type="button" data-mode="slow" aria-pressed="true">완속</button>
+      <button type="button" data-mode="fast" aria-pressed="false">급속</button>
+      <button type="button" data-mode="manual" aria-pressed="false">직접 입력</button>
+    </div>
+    <div id="rateBox">
+      <label for="rate">시간당 충전량 kW (바꾸면 다음에도 유지)</label>
+      <input type="text" id="rate" inputmode="decimal" autocomplete="off">
+    </div>
+    <label for="kwh">충전량 kWh</label>
+    <input type="text" id="kwh" inputmode="decimal" autocomplete="off">
+    <p class="hint" id="hint"></p>
+    <button class="primary" id="save" type="submit" disabled>저장</button>
+    <button class="ghost" id="cancel" type="button" hidden>수정 취소</button>
+    <p class="msg" id="msg" role="status"></p>
+  </form>
+
+  <section class="card">
+    <div class="month">
+      <button type="button" id="prev" aria-label="이전 달">‹</button>
+      <strong id="monthName"></strong>
+      <button type="button" id="next" aria-label="다음 달">›</button>
+    </div>
+    <div class="stats">
+      <div><b id="sCount">0</b><span>충전 횟수</span></div>
+      <div><b id="sTime">0분</b><span>충전 시간</span></div>
+      <div><b id="sKwh">0</b><span>충전량 kWh</span></div>
+    </div>
+    <button type="button" class="kakao wide" id="sendMonth">이 달 기록 카톡 보내기</button>
+    <div id="list"></div>
+    <p class="note" id="where">저장소 연결 중…</p>
+  </section>
+</main>
+
+<dialog id="dlg">
+  <p id="dlgMsg" style="margin-top:0"></p>
+  <textarea id="dlgText" readonly></textarea>
+  <button type="button" class="kakao wide" id="dlgCopy">다시 복사</button>
+  <button type="button" class="ghost" id="dlgClose">닫기</button>
+</dialog>
+
+<script>
+(function(){
+  var KEY = 'evChargeLog.v1';
+  var CAR = 'BYD 씨라이언 7';
+  var DAYS = ['일','월','화','수','목','금','토'];
+  var $ = function(id){ return document.getElementById(id); };
+  var records = [], editing = null, confirming = null, store = null;
+  var view = new Date(); view.setDate(1);
+  var SKEY = 'evChargeLog.settings';
+  var NAMES = { slow:'완속', fast:'급속' };
+  var settings = { slow:6.3, fast:42, last:'slow' };
+  try { Object.assign(settings, JSON.parse(localStorage.getItem(SKEY)) || {}); } catch(e){}
+  var mode = 'slow';
+  function saveSettings(){ try { localStorage.setItem(SKEY, JSON.stringify(settings)); } catch(e){} }
+  function parseNum(id){ var t = $(id).value.trim().replace(',', '.'); return t === '' ? null : Number(t); }
+  function okNum(n){ return n > 0 && n < 1000; }
+  function estimate(start, end, rate){
+    var m = (new Date(end) - new Date(start))/60000;
+    return m > 0 && okNum(rate) ? Math.round(m/60*rate*10)/10 : null;
+  }
+  function isEst(r){ return (r.mode === 'slow' || r.mode === 'fast') && r.kwh != null; }
+  function kwhText(r){ return (isEst(r) ? '약 ' : '')+num(r.kwh)+' kWh'; }
+  function basis(r){ return NAMES[r.mode]+' '+num(r.rate)+'kW'; }
+
+  /* 충전 방식: 완속·급속은 시간 × 시간당 충전량, 직접 입력은 적은 값 그대로 */
+  function setMode(m, rate){
+    mode = m;
+    document.querySelectorAll('[data-mode]').forEach(function(b){ b.setAttribute('aria-pressed', String(b.dataset.mode === m)); });
+    $('rateBox').hidden = m === 'manual';
+    if (m !== 'manual') $('rate').value = rate || settings[m];
+    recalc();
+  }
+  function recalc(){
+    if (mode === 'manual'){
+      $('kwh').placeholder = '예: 45.2';
+      $('hint').textContent = '나중에 적어도 됩니다.';
+      return;
+    }
+    var k = estimate($('start').value, $('end').value, parseNum('rate'));
+    $('kwh').value = k === null ? '' : k;
+    $('kwh').placeholder = '자동 계산';
+    $('hint').textContent = k === null ? '시작과 종료 시간을 넣으면 자동으로 계산합니다.' : '충전 시간으로 계산한 대략의 값입니다. 정확한 값을 알면 칸에 바로 적으세요.';
+  }
+
+  function pad(n){ return String(n).padStart(2,'0'); }
+  function toInput(d){ return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+'T'+pad(d.getHours())+':'+pad(d.getMinutes()); }
+  function ymd(s){ var d = new Date(s); return s.slice(0,10)+' ('+DAYS[d.getDay()]+')'; }
+  function hm(s){ return s.slice(11,16); }
+  function endText(r){ return r.end.slice(0,10) === r.start.slice(0,10) ? hm(r.end) : r.end.slice(5,10)+' '+hm(r.end); }
+  function minutes(r){ return r.end ? Math.round((new Date(r.end) - new Date(r.start))/60000) : 0; }
+  function dur(m){ var h = Math.floor(m/60), r = m%60; return h ? h+'시간'+(r ? ' '+r+'분' : '') : r+'분'; }
+  function num(n){ return String(Math.round(n*100)/100); }
+  function monthKey(){ return view.getFullYear()+'-'+pad(view.getMonth()+1); }
+  function monthRecords(){
+    var k = monthKey();
+    return records.filter(function(r){ return r.start.slice(0,7) === k; })
+                  .sort(function(a,b){ return a.start < b.start ? 1 : -1; });
+  }
+  function valid(r){ return r && typeof r.id === 'string' && typeof r.start === 'string'; }
+
+  /* 저장소: claude.ai에서는 개인 전용 DB, 그 외에는 이 휴대폰의 브라우저 */
+  function localStore(note){
+    function read(){
+      try { return (JSON.parse(localStorage.getItem(KEY)) || []).filter(valid); }
+      catch(e){ return []; }
+    }
+    function write(list){ localStorage.setItem(KEY, JSON.stringify(list)); records = list; render(); }
+    store = {
+      put: function(r){ return Promise.resolve().then(function(){ write(read().filter(function(x){return x.id!==r.id;}).concat(r)); }); },
+      del: function(id){ return Promise.resolve().then(function(){ write(read().filter(function(x){return x.id!==id;})); }); }
+    };
+    records = read();
+    ready(note);
+  }
+  function ready(note){ $('where').textContent = note; $('save').disabled = false; render(); }
+
+  async function initStore(){
+    var local = '기록은 이 휴대폰의 브라우저에만 저장됩니다.';
+    if (!window.claude || !window.claude.use) return localStore(local);
+    try {
+      var db = await window.claude.use('db');
+      var user = await window.claude.use('user');
+      var uid = user ? await user.id() : null;
+      if (!db || !uid) return localStore(local);
+      var path = 'data/users/' + uid;
+      store = {
+        put: function(r){ return db.doc(path+'/'+r.id).set(r); },
+        del: function(id){ return db.doc(path+'/'+id).delete(); }
+      };
+      db.collection(path).onSnapshot(function(snap){
+        records = snap.docs.map(function(d){ return Object.assign({}, d.data()); }).filter(valid);
+        ready('기록은 내 Claude 계정에 저장되며 나만 볼 수 있습니다.');
+      }, function(){ $('where').textContent = '저장소를 읽지 못했습니다. 화면을 다시 열어 주세요.'; });
+    } catch(e){
+      $('where').textContent = '저장소에 연결하지 못했습니다. 화면을 다시 열어 주세요.';
+    }
+  }
+
+  /* 화면 */
+  function el(tag, cls, text){
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function btn(text, cls, fn){ var b = el('button', cls, text); b.type = 'button'; b.addEventListener('click', fn); return b; }
+
+  function render(){
+    var list = monthRecords();
+    $('monthName').textContent = view.getFullYear()+'년 '+(view.getMonth()+1)+'월';
+    $('sCount').textContent = list.length;
+    $('sTime').textContent = dur(list.reduce(function(s,r){ return s+minutes(r); },0));
+    $('sKwh').textContent = num(list.reduce(function(s,r){ return s+(r.kwh||0); },0));
+    $('sendMonth').disabled = !list.length;
+    var box = $('list');
+    box.textContent = '';
+    if (!list.length) box.appendChild(el('p','empty','이 달에는 기록이 없습니다.'));
+    list.forEach(function(r){
+      var item = el('div','item');
+      item.appendChild(el('div','when', ymd(r.start)+'  '+hm(r.start)+' → '+(r.end ? endText(r) : '충전 중')));
+      item.appendChild(el('div','detail', (r.end ? dur(minutes(r)) : '종료 시간 미입력')+' · '+(r.kwh != null ? kwhText(r) : '충전량 미입력')+(NAMES[r.mode] ? ' · '+NAMES[r.mode] : '')));
+      var acts = el('div','acts');
+      acts.appendChild(btn('카톡 보내기','kakao', function(){ send(oneText(r)); }));
+      acts.appendChild(btn(r.end && r.kwh != null ? '수정' : '마저 입력', '', function(){ startEdit(r); }));
+      acts.appendChild(btn(confirming === r.id ? '정말 삭제' : '삭제', confirming === r.id ? 'danger' : '', function(){
+        if (confirming !== r.id){ confirming = r.id; render(); return; }
+        confirming = null;
+        store.del(r.id).then(function(){ if (editing === r.id) resetForm(); }, function(){ say('삭제하지 못했습니다.'); });
+      }));
+      item.appendChild(acts);
+      box.appendChild(item);
+    });
+  }
+
+  /* 입력 */
+  function say(t){ $('msg').textContent = t; }
+  function resetForm(){
+    editing = null; $('form').reset();
+    $('formTitle').textContent = '새 충전 기록';
+    $('cancel').hidden = true; say('');
+    setMode(settings.last);
+  }
+  function startEdit(r){
+    editing = r.id;
+    $('start').value = r.start;
+    $('end').value = r.end || '';
+    $('kwh').value = r.kwh != null ? r.kwh : '';
+    setMode(r.mode || (r.kwh != null ? 'manual' : settings.last), r.rate);
+    $('formTitle').textContent = '기록 수정';
+    $('cancel').hidden = false; say('');
+    $('form').scrollIntoView({behavior:'smooth'});
+  }
+  document.querySelectorAll('.now').forEach(function(b){
+    b.addEventListener('click', function(){ $(b.dataset.for).value = toInput(new Date()); recalc(); });
+  });
+  $('cancel').addEventListener('click', resetForm);
+  document.querySelectorAll('[data-mode]').forEach(function(b){
+    b.addEventListener('click', function(){ setMode(b.dataset.mode); });
+  });
+  ['start','end'].forEach(function(id){
+    $(id).addEventListener('input', recalc);
+    $(id).addEventListener('change', recalc);
+  });
+  $('rate').addEventListener('input', function(){
+    var v = parseNum('rate');
+    if (mode !== 'manual' && okNum(v)){ settings[mode] = v; saveSettings(); }
+    recalc();
+  });
+  /* 충전량을 직접 적으면 '직접 입력'으로 바뀝니다 */
+  $('kwh').addEventListener('input', function(){ if (mode !== 'manual'){ var v = $('kwh').value; setMode('manual'); $('kwh').value = v; } });
+  $('form').addEventListener('submit', function(e){
+    e.preventDefault();
+    if (!store) return;
+    var start = $('start').value.slice(0,16), end = $('end').value.slice(0,16);
+    var rate = mode === 'manual' ? null : parseNum('rate');
+    var kwh = mode === 'manual' ? parseNum('kwh') : estimate(start, end, rate);
+    if (!start) return say('충전 시작 시간을 넣어 주세요.');
+    if (end && new Date(end) <= new Date(start)) return say('종료 시간이 시작 시간보다 빠릅니다. 날짜를 확인해 주세요.');
+    if (mode !== 'manual' && !okNum(rate)) return say('시간당 충전량은 숫자로 넣어 주세요. 예: 6.3');
+    if (mode === 'manual' && kwh !== null && !okNum(kwh)) return say('충전량은 숫자로 넣어 주세요. 예: 45.2');
+    var rec = { id: editing || 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2,6), start: start, end: end, kwh: kwh, mode: mode, rate: rate };
+    $('save').disabled = true;
+    store.put(rec).then(function(){
+      settings.last = rec.mode; saveSettings();
+      view = new Date(start); view.setDate(1);
+      resetForm(); render();
+    }, function(){ say('저장하지 못했습니다. 다시 눌러 주세요.'); })
+    .then(function(){ $('save').disabled = false; });
+  });
+
+  $('prev').addEventListener('click', function(){ view.setMonth(view.getMonth()-1); confirming = null; render(); });
+  $('next').addEventListener('click', function(){ view.setMonth(view.getMonth()+1); confirming = null; render(); });
+
+  /* 카톡으로 보낼 글 */
+  function oneText(r){
+    return ['[전기차 충전 기록]',
+      '차량: '+CAR,
+      '날짜: '+ymd(r.start),
+      '충전 시작: '+hm(r.start),
+      '충전 종료: '+(r.end ? endText(r) : '충전 중'),
+      '충전 시간: '+(r.end ? dur(minutes(r)) : '-'),
+      '충전 방식: '+(NAMES[r.mode] || '-'),
+      '충전량: '+(r.kwh != null ? kwhText(r) : '-')]
+      .concat(isEst(r) ? ['※ 충전량은 충전 시간 × '+num(r.rate)+'kW로 계산한 추정치입니다.'] : [])
+      .join('\n');
+  }
+  function monthText(){
+    var list = monthRecords().slice().reverse();
+    var lines = ['[전기차 충전 기록] '+view.getFullYear()+'년 '+(view.getMonth()+1)+'월', '차량: '+CAR, ''];
+    var total = 0, kwh = 0, noKwh = 0, open = 0, est = false;
+    list.forEach(function(r, i){
+      total += minutes(r);
+      if (r.kwh != null) kwh += r.kwh; else noKwh++;
+      if (!r.end) open++;
+      if (isEst(r)) est = true;
+      lines.push((i+1)+') '+ymd(r.start)+' '+hm(r.start)+'~'+(r.end ? endText(r)+' ('+dur(minutes(r))+')' : '충전 중')+' / '+(r.kwh != null ? kwhText(r)+(isEst(r) ? ' ('+basis(r)+')' : '') : '충전량 -'));
+    });
+    lines.push('', '합계: '+list.length+'회, '+dur(total)+', '+(est ? '약 ' : '')+num(kwh)+' kWh');
+    if (est) lines.push('※ "약"은 충전 시간 × 시간당 충전량으로 계산한 추정치입니다.');
+    if (noKwh) lines.push('※ 충전량 미입력 '+noKwh+'건은 합계에서 빠졌습니다.');
+    if (open) lines.push('※ 종료 시간 미입력 '+open+'건은 충전 시간에서 빠졌습니다.');
+    return lines.join('\n');
+  }
+  $('sendMonth').addEventListener('click', function(){ send(monthText()); });
+
+  /* 공유 창이 되면 공유 창, 안 되면 복사해서 붙여넣기 */
+  function copy(text){
+    $('dlgText').value = text;
+    $('dlgMsg').textContent = '복사하는 중…';
+    if (!$('dlg').open) $('dlg').showModal();
+    var done = function(){ $('dlgMsg').textContent = '✅ 복사했습니다. 카카오톡 대화방에서 입력칸을 길게 눌러 "붙여넣기" 하세요.'; };
+    var fail = function(){ $('dlgMsg').textContent = '자동 복사가 안 됐습니다. 아래 글을 길게 눌러 전체 선택 후 복사하세요.'; };
+    try { navigator.clipboard.writeText(text).then(done, fail); } catch(e){ fail(); }
+  }
+  function send(text){
+    var inFrame = !!(window.claude && window.claude.use);
+    if (!inFrame && navigator.share){
+      navigator.share({text: text}).catch(function(e){ if (e && e.name !== 'AbortError') copy(text); });
+    } else copy(text);
+  }
+  $('dlgCopy').addEventListener('click', function(){ copy($('dlgText').value); });
+  $('dlgClose').addEventListener('click', function(){ $('dlg').close(); });
+
+  setMode(settings.last);
+  render();
+  initStore();
+})();
+</script>
+</body>
+</html>
