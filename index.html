@@ -55,6 +55,7 @@
   .danger{color:var(--danger)}
   dialog{width:min(92vw,440px);border:1px solid var(--line);border-radius:16px;background:var(--card);color:var(--ink);padding:16px}
   dialog::backdrop{background:rgba(0,0,0,.5)}
+  #imgView{display:block;width:100%;max-height:55vh;object-fit:contain;margin-bottom:10px;border:1px solid var(--line)}
   textarea{width:100%;height:220px;font:14px/1.5 inherit;font-family:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px}
 </style>
 </head>
@@ -122,7 +123,8 @@
       <div><b id="sKwh">0</b><span>충전량 kWh</span></div>
     </div>
     <p class="totalline" id="total"></p>
-    <button type="button" class="kakao wide" id="sendMonth">이 달 기록 카톡 보내기</button>
+    <button type="button" class="kakao wide" id="sendMonth">이 달 기록 카톡 보내기 (글)</button>
+    <button type="button" class="ghost" id="imgMonth">이 달 기록 표 그림 만들기</button>
     <div id="list"></div>
     <p class="note" id="where">저장소 연결 중…</p>
   </section>
@@ -133,6 +135,13 @@
   <textarea id="dlgText" readonly></textarea>
   <button type="button" class="kakao wide" id="dlgCopy">다시 복사</button>
   <button type="button" class="ghost" id="dlgClose">닫기</button>
+</dialog>
+
+<dialog id="imgDlg">
+  <img id="imgView" alt="월별 충전 기록 표">
+  <button type="button" class="kakao wide" id="imgShare">카톡 보내기 · 사진 저장</button>
+  <p class="hint">그림을 길게 눌러 "사진에 저장"해도 됩니다.</p>
+  <button type="button" class="ghost" id="imgClose">닫기</button>
 </dialog>
 
 <script>
@@ -253,6 +262,7 @@
     $('sTime').textContent = dur(list.reduce(function(s,r){ return s+minutes(r); },0));
     $('sKwh').textContent = num(list.reduce(function(s,r){ return s+(r.kwh||0); },0));
     $('sendMonth').disabled = !list.length;
+    $('imgMonth').disabled = !list.length;
     $('total').textContent = records.length ? '전체 누적 '+records.length+'회 · '+dur(records.reduce(function(s,r){ return s+minutes(r); },0))+' · '+num(records.reduce(function(s,r){ return s+(r.kwh||0); },0))+' kWh' : '';
     renderLive();
     var box = $('list');
@@ -491,6 +501,80 @@
     return lines.join('\n');
   }
   $('sendMonth').addEventListener('click', function(){ send(monthText()); });
+
+  /* 한 달 기록을 표 그림(PNG)으로 만듭니다 */
+  function md(s){ return Number(s.slice(5,7))+'/'+Number(s.slice(8,10)); }
+  function endCell(r){
+    if (!r.end) return '충전 중';
+    if (r.end.slice(0,10) === r.start.slice(0,10)) return hm(r.end);
+    var next = new Date(r.start); next.setDate(next.getDate()+1);
+    return (toInput(next).slice(0,10) === r.end.slice(0,10) ? '익일' : md(r.end))+' '+hm(r.end);
+  }
+  function tableCanvas(){
+    var list = monthRecords().slice().reverse();
+    var cols = [['번호',70],['날짜',180],['시작',125],['종료',170],['충전 시간',210],['방식',90],['충전량 kWh',175]];
+    var W = 1080, P = 30, TOP = 170, ROW = 70;
+    var total = 0, kwh = 0, noKwh = 0, open = 0, est = false, rates = [];
+    var rows = list.map(function(r, i){
+      total += minutes(r);
+      if (r.kwh != null) kwh += r.kwh; else noKwh++;
+      if (!r.end) open++;
+      if (isEst(r)){ est = true; if (rates.indexOf(basis(r)) < 0) rates.push(basis(r)); }
+      return [String(i+1), md(r.start)+' ('+DAYS[new Date(r.start).getDay()]+')', hm(r.start), endCell(r), r.end ? dur(minutes(r)) : '-', NAMES[r.mode] || '-', r.kwh != null ? (isEst(r) ? '약 ' : '')+num(r.kwh) : '-'];
+    });
+    var notes = [];
+    if (est) notes.push('※ "약"은 충전 시간 × 시간당 충전량('+rates.join(', ')+')으로 계산한 추정치입니다.');
+    if (noKwh) notes.push('※ 충전량 미입력 '+noKwh+'건은 합계에서 빠졌습니다.');
+    if (open) notes.push('※ 종료 시간 미입력 '+open+'건은 충전 시간에서 빠졌습니다.');
+
+    var c = document.createElement('canvas');
+    c.width = W; c.height = TOP + ROW*(rows.length+2) + 30 + notes.length*42 + 20;
+    var g = c.getContext('2d');
+    function font(size, bold){ g.font = (bold ? '700 ' : '')+size+'px -apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic",sans-serif'; }
+    function row(y, cells, bg, bold){
+      if (bg){ g.fillStyle = bg; g.fillRect(P, y, W-2*P, ROW); }
+      var x = P;
+      cells.forEach(function(t, i){
+        font(29, bold); g.fillStyle = '#16191f'; g.textAlign = 'center';
+        g.fillText(t, x+cols[i][1]/2, y+ROW/2, cols[i][1]-12);
+        x += cols[i][1];
+      });
+      g.fillStyle = '#d5d9e0'; g.fillRect(P, y+ROW-1, W-2*P, 2);
+    }
+    g.fillStyle = '#fff'; g.fillRect(0, 0, W, c.height);
+    g.textBaseline = 'middle'; g.textAlign = 'left'; g.fillStyle = '#16191f';
+    font(46, true); g.fillText('전기차 충전 기록  '+view.getFullYear()+'년 '+(view.getMonth()+1)+'월', P, 62);
+    font(30); g.fillStyle = '#4b5261'; g.fillText('차량: '+CAR, P, 124);
+    row(TOP, cols.map(function(x){ return x[0]; }), '#dff1ea', true);
+    rows.forEach(function(cells, i){ row(TOP+ROW*(i+1), cells, i%2 ? '#f5f6f8' : null); });
+    var y = TOP + ROW*(rows.length+1);
+    row(y, ['', '합계', '', '', dur(total), list.length+'회', (est ? '약 ' : '')+num(kwh)], '#fff3b0', true);
+    font(25); g.fillStyle = '#4b5261'; g.textAlign = 'left';
+    notes.forEach(function(t, i){ g.fillText(t, P, y+ROW+40+i*42, W-2*P); });
+    return c;
+  }
+  var imgFile = null;
+  $('imgMonth').addEventListener('click', function(){
+    var url = tableCanvas().toDataURL('image/png');
+    var bin = atob(url.split(',')[1]), bytes = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    imgFile = new File([bytes], '충전기록_'+monthKey()+'.png', { type: 'image/png' });
+    $('imgView').src = url;
+    $('imgDlg').showModal();
+  });
+  /* 아이폰 공유 창에서 카카오톡이나 '이미지 저장'을 고릅니다. 공유가 안 되면 파일로 받습니다 */
+  function download(){
+    var a = document.createElement('a');
+    a.href = $('imgView').src; a.download = imgFile.name;
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+  $('imgShare').addEventListener('click', function(){
+    var data = { files: [imgFile] };
+    if (navigator.canShare && navigator.canShare(data)){
+      navigator.share(data).catch(function(e){ if (e && e.name !== 'AbortError') download(); });
+    } else download();
+  });
+  $('imgClose').addEventListener('click', function(){ $('imgDlg').close(); });
 
   /* 공유 창이 되면 공유 창, 안 되면 복사해서 붙여넣기 */
   function copy(text){
